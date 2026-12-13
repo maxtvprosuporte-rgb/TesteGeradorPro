@@ -3,7 +3,7 @@
 Gerador de **banners (imagem PNG)** e **vídeos (MP4)** de filmes e séries, prontos para WhatsApp, Instagram, Telegram e Status.
 Roda inteiramente no navegador (não precisa de servidor próprio) e busca as informações e capas na API do TMDB.
 
-> **Versão atual: 1.10.2** · Histórico completo no final deste arquivo.
+> **Versão atual: 1.11.0** · Histórico completo no final deste arquivo.
 
 > ### ⚠️ Sobre os endereços (links) — leia primeiro
 > Este projeto é um **código-fonte**: cada pessoa publica o **próprio** site e usa os **próprios** endereços.
@@ -234,7 +234,7 @@ Veja a mensagem exibida abaixo do campo de pesquisa (ela informa se o problema �
 Recarregue a página e tente de novo. Use **Chrome/Edge** no computador ou o **Safari atualizado** no iPhone, fora do modo privado, com espaço livre no aparelho. Para vídeos muito longos ou pesados, use a qualidade *Média* ou *Baixa*. Se o problema só acontece em uma hospedagem, experimente a outra.
 
 **A imagem do vídeo trava, mas o áudio continua normal**
-Na versão 1.10.2 a gravação foi aliviada (marca d'água e fundo deixaram de ser redesenhados a cada quadro). Se ainda acontecer com algum MP4, o vídeo de origem provavelmente é pesado demais para o navegador decodificar em tempo real (4K, 60 fps, HEVC/H.265 ou taxa de quadros variável, comum em gravação de celular). Converta o vídeo antes para **1080p, H.264, 30 fps** e tente de novo. Feche outras abas e mantenha a aba do gerador aberta e visível durante a gravação.
+Na versão 1.11.0 o vídeo passou a ser montado quadro a quadro (modo rápido), sem gravação ao vivo. Nas versões 1.10.2 e 1.10.3 a gravação ao vivo foi aliviada (marca d'água e fundo deixaram de ser redesenhados a cada quadro). Se ainda acontecer com algum MP4, o vídeo de origem provavelmente é pesado demais para o navegador decodificar em tempo real (4K, 60 fps, HEVC/H.265 ou taxa de quadros variável, comum em gravação de celular). Converta o vídeo antes para **1080p, H.264, 30 fps** e tente de novo. Feche outras abas e mantenha a aba do gerador aberta e visível durante a gravação.
 
 **A compressão não inicia ou não termina**
 Confirme se está no endereço do **Cloudflare Pages** (veja o rodapé). Se estiver e continuar "indisponível", veja o motivo em **Configurações → Compressão otimizada** (cabeçalhos do `_headers` não aplicados, pasta `vendor` não publicada ou navegador sem os recursos). Se iniciou mas demora, clique em **"Pular compressão e usar o vídeo direto"**.
@@ -256,6 +256,22 @@ Recarregue sem cache e confira se a nova versão aparece no rodapé.
 
 ## 9. Histórico de versões
 A cada atualização: altere o número e a data no rodapé do `index.html` (`appVersion` / `appUpdated`) e o `?v=` dos arquivos, **revise este LEIA-ME** (acessos, tutoriais, diferenças entre as versões, requisitos de hospedagem e esta lista) e registre aqui a versão com a lista dos **arquivos alterados** (os que não mudaram não entram na lista). O LEIA-ME deve sempre refletir o código publicado.
+
+### 1.11.0 — 12/12/2026
+**Novo modo rápido de vídeo (corrige o travamento no celular).** A gravação "ao vivo" do canvas não acompanhava o celular (a imagem travava quadro a quadro com o áudio normal). Agora, quando o navegador suporta WebCodecs (Chrome/Edge/Android e Safari 16.4+), o vídeo é montado quadro a quadro, **sem depender da velocidade de reprodução**:
+- O MP4 enviado é lido e decodificado quadro a quadro com o decodificador do aparelho; cada quadro é encaixado no banner (mesmo layout, fundo preto e marca d'água de antes) e codificado em H.264 pelo codificador do aparelho. O áudio AAC original é copiado sem recodificar. A saída é um MP4 H.264 + AAC, limitado a 30 fps.
+- Vídeos gravados na vertical no celular (com rotação) são girados corretamente. O áudio e o vídeo ficam sincronizados mesmo em vídeos com B-frames.
+- **Reserva automática:** se o navegador não suportar, o MP4 for HEVC/H.265 sem suporte de decodificação, o áudio não for AAC, o arquivo passar de ~350 MB ou ocorrer qualquer erro, o sistema usa a gravação ao vivo de antes (versões 1.10.x), sem avisar erro. O motivo aparece no console do navegador (`[BGP] Modo rápido indisponível...`).
+- Arquivos novos: `vendor/bgp-fast.js`, `vendor/mp4box.all.min.js` (mp4box.js 0.5.2), `vendor/mp4-muxer.js` (mp4-muxer 5.1.3). **Envie a pasta `vendor` completa.**
+- Arquivos alterados: `banner-app.js`, `index.html`, `LEIA-ME.md`
+
+### 1.10.3 — 12/12/2026
+Segunda rodada de correção dos vídeos que travavam durante a gravação.
+- **Reamostragem mais leve:** a redução de cada quadro do vídeo para o tamanho do banner usava a qualidade `high` do canvas (lenta, feita na CPU); passou para `medium`.
+- **Sem sombra com desfoque no preview:** a sombra do preview era repintada a cada quadro gravado; foi removida durante a gravação.
+- **Cadência estável:** o laço de 30 quadros por segundo agora corrige o atraso acumulado em vez de empilhar quadros quando o aparelho está lento.
+- **Diagnóstico:** ao terminar a gravação, o console do navegador mostra quantos quadros foram desenhados e quantos demoraram mais de 33 ms.
+- Arquivos alterados: `banner-app.js`, `index.html`, `LEIA-ME.md`
 
 ### 1.10.2 — 12/12/2026
 Correção de vídeos que travavam a imagem (com áudio normal), fundo 100% preto e quebra de linha no texto livre.

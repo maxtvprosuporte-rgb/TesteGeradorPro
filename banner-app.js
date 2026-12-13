@@ -1899,6 +1899,20 @@ function renderStaticBannerLayer(oc, W, H, videoAreaH) {
 // Posição da logo nos formatos Story e Status (vídeo): CENTRALIZADA ACIMA do vídeo
 // (na faixa preta acima dele, sem cobrir o vídeo). Escala proporcional à largura
 // (Story = 1080), para Story e Status ficarem idênticos.
+// Marca d'água pré-montada (W x videoAreaH) para o modo rápido; null se não houver logo/modo "none".
+function buildFastWatermark(W, videoAreaH, videoY, videoFormat) {
+    if (!uploadedLogo || (globalSettings.watermarkMode || 'corner') === 'none') return null;
+    var logoR2 = uploadedLogo.width / uploadedLogo.height;
+    var logoH2 = 140;
+    var logoW2 = logoH2 * logoR2;
+    if (logoW2 > 320) { logoW2 = 320; logoH2 = logoW2 / logoR2; }
+    var lrR = (videoFormat === 'story' || videoFormat === 'status') ? storyLogoRect(W, videoY) : { x: W - logoW2 - 25, y: videoY + 10, w: logoW2, h: logoH2 };
+    var wm = document.createElement('canvas');
+    wm.width = W; wm.height = videoAreaH;
+    redrawWatermarkOverVideo(wm.getContext('2d'), 0, 0, W, videoAreaH, lrR.x, lrR.y - videoY, lrR.w, lrR.h);
+    return wm;
+}
+
 function storyLogoRect(W, videoY) {
     var sc = W / 1080;
     var r = uploadedLogo.width / uploadedLogo.height;
@@ -2200,7 +2214,7 @@ async function generateTrailerBannerVideo() {
         outCanvas.width = W; outCanvas.height = H;
         var oc = outCanvas.getContext('2d', { alpha: false });
         oc.imageSmoothingEnabled = true;
-        oc.imageSmoothingQuality = 'high';
+        oc.imageSmoothingQuality = 'medium'; // 'high' é muito lento ao reduzir cada quadro do vídeo
 
         // Canvas offscreen com a camada ESTÁTICA (cache) - só desenhada 1 vez
         var staticCanvas = document.createElement('canvas');
@@ -2214,8 +2228,43 @@ async function generateTrailerBannerVideo() {
         videoContainer.appendChild(outCanvas);
         outCanvas.style.maxWidth = vsize.previewMax;
         outCanvas.style.borderRadius = '12px';
-        outCanvas.style.boxShadow = '0 0 60px rgba(168,85,247,0.4)';
+        outCanvas.style.boxShadow = 'none'; // sombra com blur repintada a cada quadro pesa na gravação
 
+        // ===========================================================================
+        // MODO RÁPIDO (WebCodecs): monta o vídeo quadro a quadro usando o decodificador/codificador
+        // do próprio aparelho, SEM gravar ao vivo (é o que travava nos celulares).
+        // Se não for suportado ou falhar por qualquer motivo, segue para a gravação ao vivo abaixo.
+        // ===========================================================================
+        var wcResult = null;
+        if (window.BGPFast && BGPFast.supported() && uploadedVideoFile) {
+            try {
+                progressLabel.textContent = 'Preparando modo r\u00E1pido...'; updateStages(progressBox, 1);
+                progressFill.style.width = '8%';
+                var wcVideoY = 0;
+                if (videoFormat === 'story' || videoFormat === 'status') wcVideoY = renderStaticStoryLayer(sc, W, H, videoAreaH);
+                else renderStaticBannerLayer(sc, W, H, videoAreaH);
+                oc.drawImage(staticCanvas, 0, 0);
+                wcResult = await BGPFast.render({
+                    file: uploadedVideoFile, W: W, H: H, videoAreaH: videoAreaH, videoY: wcVideoY,
+                    oc: oc, outCanvas: outCanvas, staticCanvas: staticCanvas,
+                    watermark: buildFastWatermark(W, videoAreaH, wcVideoY, videoFormat),
+                    bitrate: recVideoBitrate,
+                    onStage: function(txt) { progressLabel.textContent = txt; },
+                    onProgress: function(p) {
+                        updateStages(progressBox, 2);
+                        progressFill.style.width = (15 + p * 75) + '%';
+                        progressLabel.textContent = 'Montando o v\u00EDdeo: ' + Math.round(p * 100) + '%';
+                    }
+                });
+            } catch (wcErr) {
+                console.warn('[BGP] Modo r\u00E1pido indispon\u00EDvel, usando grava\u00E7\u00E3o ao vivo:', wcErr);
+                wcResult = null;
+                try { progressLabel.textContent = 'Usando modo compat\u00EDvel...'; progressFill.style.width = '10%'; } catch(e) {}
+            }
+        }
+
+        var rawBlobPromise;
+        if (!wcResult) {
         srcVideo = document.createElement('video');
         srcVideo.src = uploadedVideoUrl;
         srcVideo.preload = 'auto';
@@ -2295,7 +2344,7 @@ async function generateTrailerBannerVideo() {
         recorder.ondataavailable = function(ev) { if (ev.data && ev.data.size > 0) chunks.push(ev.data); };
         recorder.onerror = function(e) { console.error('MediaRecorder error:', e); };
 
-        var rawBlobPromise = new Promise(function(resolve, reject) {
+        rawBlobPromise = new Promise(function(resolve, reject) {
             recorder.onstop = function() {
                 try {
                     if (chunks.length === 0) { reject(new Error('Nenhum dado gravado.')); return; }
@@ -2312,7 +2361,7 @@ async function generateTrailerBannerVideo() {
         // 2. Desenha o vídeo na área apropriada (videoY + videoAreaH)
         // 30fps FIXOS (setInterval 33ms)
         // ===================================================
-var wmCanvas = null, lastUiAt = 0;
+var wmCanvas = null, lastUiAt = 0, totalDraws = 0, slowDraws = 0;
         function drawFrame() {
             // Copia toda a camada estática (poster, texto, botões, logo)
             var drew = false; // a camada estática já foi copiada 1x; o vídeo cobre toda a área dele
@@ -2382,6 +2431,7 @@ var wmCanvas = null, lastUiAt = 0;
         function stopRecording(reason) {
             if (stopRequested) return;
             stopRequested = true;
+            try { console.info('[BGP] quadros desenhados: ' + totalDraws + ' | mais lentos que 33ms: ' + slowDraws); } catch(e) {}
             try { if (drawIntervalId) { clearInterval(drawIntervalId); drawIntervalId = null; } } catch(e) {}
             try { srcVideo.pause(); } catch(e) {}
             setTimeout(function() {
@@ -2410,7 +2460,23 @@ var wmCanvas = null, lastUiAt = 0;
         recorder.start(500);
 
         // Loop de desenho TRAVADO em 30fps
-        drawIntervalId = setInterval(drawFrame, 1000 / 30);
+        var frameIntervalMs = 1000 / 30, nextTickAt = performance.now();
+        function drawTick() {
+            if (stopRequested) return;
+            var t0 = performance.now();
+            try { drawFrame(); } catch(e) { console.warn('drawFrame:', e); }
+            var cost = performance.now() - t0;
+            totalDraws++; if (cost > frameIntervalMs) slowDraws++;
+            nextTickAt += frameIntervalMs;
+            var now = performance.now();
+            if (nextTickAt < now - frameIntervalMs) nextTickAt = now; // não acumula atraso
+            drawIntervalId = setTimeout(drawTick, Math.max(0, nextTickAt - now));
+        }
+        drawTick();
+        } else {
+            rawBlobPromise = Promise.resolve(wcResult);
+            nativeMp4 = true; // saída já é MP4 H.264 + AAC
+        }
 
         var rawResult = await rawBlobPromise;
         clearTimeout(failsafeTimer);
@@ -2455,7 +2521,7 @@ var wmCanvas = null, lastUiAt = 0;
                 // H.264 High Profile Level 4.0 + AAC + faststart
                 // Resolução 1080x1080 (1:1 square)
                 var removeSkipBtn = showSkipCompressButton(progressBox);
-                var durSec = (typeof srcVideo !== 'undefined' && srcVideo && isFinite(srcVideo.duration)) ? srcVideo.duration : 0;
+                var durSec = (typeof srcVideo !== 'undefined' && srcVideo && isFinite(srcVideo.duration)) ? srcVideo.duration : ((wcResult && wcResult.duration) || 0);
                 try {
                     await runSocialFFmpeg(ffmpeg, inputName, outputName, quality, W, H, {
                         onFrame: function(f) {
@@ -2993,7 +3059,7 @@ async function generateCustomTrailerBannerVideo() {
         outCanvas.width = W; outCanvas.height = H;
         var oc = outCanvas.getContext('2d', { alpha: false });
         oc.imageSmoothingEnabled = true;
-        oc.imageSmoothingQuality = 'high';
+        oc.imageSmoothingQuality = 'medium'; // 'high' é muito lento ao reduzir cada quadro do vídeo
 
         var staticCanvas = document.createElement('canvas');
         staticCanvas.width = W; staticCanvas.height = H;
@@ -3006,8 +3072,43 @@ async function generateCustomTrailerBannerVideo() {
         videoContainer.appendChild(outCanvas);
         outCanvas.style.maxWidth = vsize.previewMax;
         outCanvas.style.borderRadius = '12px';
-        outCanvas.style.boxShadow = '0 0 60px rgba(59,130,246,0.4)';
+        outCanvas.style.boxShadow = 'none'; // sombra com blur repintada a cada quadro pesa na gravação
 
+        // ===========================================================================
+        // MODO RÁPIDO (WebCodecs): monta o vídeo quadro a quadro usando o decodificador/codificador
+        // do próprio aparelho, SEM gravar ao vivo (é o que travava nos celulares).
+        // Se não for suportado ou falhar por qualquer motivo, segue para a gravação ao vivo abaixo.
+        // ===========================================================================
+        var wcResult = null;
+        if (window.BGPFast && BGPFast.supported() && uploadedVideoFile) {
+            try {
+                progressLabel.textContent = 'Preparando modo r\u00E1pido...'; updateStages(progressBox, 1);
+                progressFill.style.width = '8%';
+                var wcVideoY = 0;
+                if (videoFormat === 'story' || videoFormat === 'status') wcVideoY = renderCustomStaticStoryLayer(sc, W, H, videoAreaH, customText);
+                else renderCustomStaticBannerLayer(sc, W, H, videoAreaH, customText);
+                oc.drawImage(staticCanvas, 0, 0);
+                wcResult = await BGPFast.render({
+                    file: uploadedVideoFile, W: W, H: H, videoAreaH: videoAreaH, videoY: wcVideoY,
+                    oc: oc, outCanvas: outCanvas, staticCanvas: staticCanvas,
+                    watermark: buildFastWatermark(W, videoAreaH, wcVideoY, videoFormat),
+                    bitrate: recVideoBitrate,
+                    onStage: function(txt) { progressLabel.textContent = txt; },
+                    onProgress: function(p) {
+                        updateStages(progressBox, 2);
+                        progressFill.style.width = (15 + p * 75) + '%';
+                        progressLabel.textContent = 'Montando o v\u00EDdeo: ' + Math.round(p * 100) + '%';
+                    }
+                });
+            } catch (wcErr) {
+                console.warn('[BGP] Modo r\u00E1pido indispon\u00EDvel, usando grava\u00E7\u00E3o ao vivo:', wcErr);
+                wcResult = null;
+                try { progressLabel.textContent = 'Usando modo compat\u00EDvel...'; progressFill.style.width = '10%'; } catch(e) {}
+            }
+        }
+
+        var rawBlobPromise;
+        if (!wcResult) {
         srcVideo = document.createElement('video');
         srcVideo.src = uploadedVideoUrl;
         srcVideo.preload = 'auto';
@@ -3085,7 +3186,7 @@ async function generateCustomTrailerBannerVideo() {
         recorder.ondataavailable = function(ev) { if (ev.data && ev.data.size > 0) chunks.push(ev.data); };
         recorder.onerror = function(e) { console.error('MediaRecorder error:', e); };
 
-        var rawBlobPromise = new Promise(function(resolve, reject) {
+        rawBlobPromise = new Promise(function(resolve, reject) {
             recorder.onstop = function() {
                 try {
                     if (chunks.length === 0) { reject(new Error('Nenhum dado gravado.')); return; }
@@ -3096,7 +3197,7 @@ async function generateCustomTrailerBannerVideo() {
             };
         });
 
-var wmCanvas = null, lastUiAt = 0;
+var wmCanvas = null, lastUiAt = 0, totalDraws = 0, slowDraws = 0;
         function drawFrame() {
             var drew = false; // a camada estática já foi copiada 1x; o vídeo cobre toda a área dele
 
@@ -3161,6 +3262,7 @@ var wmCanvas = null, lastUiAt = 0;
         function stopRecording(reason) {
             if (stopRequested) return;
             stopRequested = true;
+            try { console.info('[BGP] quadros desenhados: ' + totalDraws + ' | mais lentos que 33ms: ' + slowDraws); } catch(e) {}
             try { if (drawIntervalId) { clearInterval(drawIntervalId); drawIntervalId = null; } } catch(e) {}
             try { srcVideo.pause(); } catch(e) {}
             setTimeout(function() {
@@ -3188,7 +3290,23 @@ var wmCanvas = null, lastUiAt = 0;
         progressFill.style.width = '20%';
         recorder.start(500);
 
-        drawIntervalId = setInterval(drawFrame, 1000 / 30);
+        var frameIntervalMs = 1000 / 30, nextTickAt = performance.now();
+        function drawTick() {
+            if (stopRequested) return;
+            var t0 = performance.now();
+            try { drawFrame(); } catch(e) { console.warn('drawFrame:', e); }
+            var cost = performance.now() - t0;
+            totalDraws++; if (cost > frameIntervalMs) slowDraws++;
+            nextTickAt += frameIntervalMs;
+            var now = performance.now();
+            if (nextTickAt < now - frameIntervalMs) nextTickAt = now; // não acumula atraso
+            drawIntervalId = setTimeout(drawTick, Math.max(0, nextTickAt - now));
+        }
+        drawTick();
+        } else {
+            rawBlobPromise = Promise.resolve(wcResult);
+            nativeMp4 = true; // saída já é MP4 H.264 + AAC
+        }
 
         var rawResult = await rawBlobPromise;
         clearTimeout(failsafeTimer);
@@ -3227,7 +3345,7 @@ var wmCanvas = null, lastUiAt = 0;
                 ffmpeg.FS('writeFile', inputName, await fetchFile(rawResult.blob));
 
                 var removeSkipBtn = showSkipCompressButton(progressBox);
-                var durSec = (typeof srcVideo !== 'undefined' && srcVideo && isFinite(srcVideo.duration)) ? srcVideo.duration : 0;
+                var durSec = (typeof srcVideo !== 'undefined' && srcVideo && isFinite(srcVideo.duration)) ? srcVideo.duration : ((wcResult && wcResult.duration) || 0);
                 try {
                     await runSocialFFmpeg(ffmpeg, inputName, outputName, quality, W, H, {
                         onFrame: function(f) {
