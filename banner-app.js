@@ -1374,12 +1374,12 @@ function renderMovieBannerToCtx(c, width, height, isPost) {
         if (imgR > canR) { dh = height; dw = height * imgR; ox = (width - dw) / 2; oy = 0; }
         else { dw = width; dh = width / imgR; ox = 0; oy = (height - dh) / 2; }
         c.drawImage(posterImage, ox, oy, dw, dh);
-    } else { c.fillStyle = '#1a1a2e'; c.fillRect(0, 0, width, height); }
+    } else { c.fillStyle = '#000000'; c.fillRect(0, 0, width, height); }
     var gradient = c.createLinearGradient(0, height * 0.15, 0, height);
     gradient.addColorStop(0, 'rgba(0,0,0,0)');
     gradient.addColorStop(0.35, 'rgba(0,0,0,0.5)');
     gradient.addColorStop(0.6, 'rgba(0,0,0,0.8)');
-    gradient.addColorStop(1, 'rgba(0,0,0,0.95)');
+    gradient.addColorStop(1, 'rgba(0,0,0,1)');
     c.fillStyle = gradient;
     c.fillRect(0, 0, width, height);
     if (uploadedLogo) {
@@ -1702,8 +1702,8 @@ function renderStaticBannerLayer(oc, W, H, videoAreaH) {
     var infoAreaH = H - videoAreaH;
     
     var bgGrad = oc.createLinearGradient(0, infoAreaY, 0, H);
-    bgGrad.addColorStop(0, '#0a0a0a');
-    bgGrad.addColorStop(1, '#050505');
+    bgGrad.addColorStop(0, '#000000');
+    bgGrad.addColorStop(1, '#000000');
     oc.fillStyle = bgGrad;
     oc.fillRect(0, infoAreaY, W, infoAreaH);
 
@@ -1945,8 +1945,8 @@ function renderStaticStoryLayer(oc, W, H, videoAreaH) {
 
     // Fundo gradiente para a área de informações
     var bgGrad = oc.createLinearGradient(0, infoAreaY, 0, H);
-    bgGrad.addColorStop(0, '#0a0a0a');
-    bgGrad.addColorStop(1, '#050505');
+    bgGrad.addColorStop(0, '#000000');
+    bgGrad.addColorStop(1, '#000000');
     oc.fillStyle = bgGrad;
     oc.fillRect(0, infoAreaY, W, infoAreaH);
 
@@ -2221,7 +2221,7 @@ async function generateTrailerBannerVideo() {
         srcVideo.preload = 'auto';
         srcVideo.playsInline = true;
         srcVideo.muted = false;
-        srcVideo.style.cssText = 'position:fixed;left:-99999px;top:-99999px;width:1px;height:1px;opacity:0;pointer-events:none;';
+        srcVideo.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:0.01;pointer-events:none;z-index:-1;';
         document.body.appendChild(srcVideo);
 
         await new Promise(function(res, rej) {
@@ -2312,9 +2312,10 @@ async function generateTrailerBannerVideo() {
         // 2. Desenha o vídeo na área apropriada (videoY + videoAreaH)
         // 30fps FIXOS (setInterval 33ms)
         // ===================================================
+var wmCanvas = null, lastUiAt = 0;
         function drawFrame() {
             // Copia toda a camada estática (poster, texto, botões, logo)
-            oc.drawImage(staticCanvas, 0, 0);
+            var drew = false; // a camada estática já foi copiada 1x; o vídeo cobre toda a área dele
 
             // Desenha o frame atual do vídeo na área apropriada
             if (!srcVideo.paused && !srcVideo.ended && srcVideo.readyState >= 2) {
@@ -2343,26 +2344,33 @@ async function generateTrailerBannerVideo() {
                     oc.clip();
                     // Desenha o vídeo na posição Y correta
                     oc.drawImage(srcVideo, ox, videoY + oy, dw, dh);
+                    drew = true;
                     // Restaura o estado
                     oc.restore();
                 } catch(e) {
                     oc.restore();
                 }
             }
-
-            // Redesenha a marca d'água POR CIMA do vídeo (o vídeo em reprodução cobre o que
-            // foi desenhado na camada estática dentro da área do vídeo) — Post e Story
-            if (uploadedLogo) {
-                var logoR2 = uploadedLogo.width / uploadedLogo.height;
-                var logoH2 = 140;
-                var logoW2 = logoH2 * logoR2;
-                if (logoW2 > 320) { logoW2 = 320; logoH2 = logoW2 / logoR2; }
-                var lrR = (videoFormat === 'story' || videoFormat === 'status') ? storyLogoRect(W, videoY) : { x: W - logoW2 - 25, y: videoY + 10, w: logoW2, h: logoH2 };
-                redrawWatermarkOverVideo(oc, 0, videoY, W, videoAreaH, lrR.x, lrR.y, lrR.w, lrR.h);
+            // Marca d'água: montada UMA vez num canvas e colada com 1 drawImage por quadro
+            // (antes a grade rotacionada era redesenhada a cada quadro e travava a imagem).
+            if (drew && uploadedLogo && (globalSettings.watermarkMode || 'corner') !== 'none') {
+                if (!wmCanvas) {
+                    var logoR2 = uploadedLogo.width / uploadedLogo.height;
+                    var logoH2 = 140;
+                    var logoW2 = logoH2 * logoR2;
+                    if (logoW2 > 320) { logoW2 = 320; logoH2 = logoW2 / logoR2; }
+                    var lrR = (videoFormat === 'story' || videoFormat === 'status') ? storyLogoRect(W, videoY) : { x: W - logoW2 - 25, y: videoY + 10, w: logoW2, h: logoH2 };
+                    wmCanvas = document.createElement('canvas');
+                    wmCanvas.width = W; wmCanvas.height = videoAreaH;
+                    redrawWatermarkOverVideo(wmCanvas.getContext('2d'), 0, 0, W, videoAreaH, lrR.x, lrR.y - videoY, lrR.w, lrR.h);
+                }
+                oc.drawImage(wmCanvas, 0, videoY);
             }
 
             // Progresso
-            if (srcVideo.duration > 0) {
+            var nowUi = Date.now();
+            if (srcVideo.duration > 0 && nowUi - lastUiAt > 250) {
+                lastUiAt = nowUi;
                 var topPct = nativeMp4 ? 95 : 50;
                 var basePct = 15;
                 var pct = Math.min(topPct, basePct + (srcVideo.currentTime / srcVideo.duration) * (topPct - basePct));
@@ -2593,6 +2601,20 @@ async function generateTrailerBannerVideo() {
 
 // Ajusta automaticamente o tamanho da fonte de um bloco de texto
 // para que ele caiba dentro de maxWidth x maxHeight, quebrando linhas.
+// Respeita as quebras de linha digitadas (Enter): cada linha digitada começa numa
+// linha nova; só quebra automaticamente se a linha digitada for maior que a largura.
+function wrapParagraphs(oc, text, maxWidth) {
+    var paras = String(text || '').replace(/\r\n?/g, '\n').split('\n');
+    var out = [];
+    for (var i = 0; i < paras.length; i++) {
+        var p = paras[i].replace(/[ \t]+/g, ' ').trim();
+        if (!p) { out.push(''); continue; }   // linha em branco digitada = espaço entre linhas
+        var w = wrapText(oc, p, maxWidth);
+        for (var j = 0; j < w.length; j++) out.push(w[j]);
+    }
+    return out;
+}
+
 function fitAutoText(oc, text, maxWidth, maxHeight, opts) {
     opts = opts || {};
     var maxFont = opts.maxFont || 64;
@@ -2609,7 +2631,7 @@ function fitAutoText(oc, text, maxWidth, maxHeight, opts) {
     var lineHeight = 0;
     while (fontSize >= minFont) {
         oc.font = weight + ' ' + fontSize + 'px ' + family;
-        lines = wrapText(oc, clean, maxWidth);
+        lines = wrapParagraphs(oc, clean, maxWidth);
         lineHeight = Math.round(fontSize * lineHeightRatio);
         if (lines.length <= maxLines && (lines.length * lineHeight) <= maxHeight) break;
         fontSize -= 2;
@@ -2704,8 +2726,8 @@ function renderCustomStaticBannerLayer(oc, W, H, videoAreaH, customText) {
     var infoAreaY = videoAreaH;
     var infoAreaH = H - videoAreaH;
     var bgGrad = oc.createLinearGradient(0, infoAreaY, 0, H);
-    bgGrad.addColorStop(0, '#0a0a0a');
-    bgGrad.addColorStop(1, '#050505');
+    bgGrad.addColorStop(0, '#000000');
+    bgGrad.addColorStop(1, '#000000');
     oc.fillStyle = bgGrad;
     oc.fillRect(0, infoAreaY, W, infoAreaH);
 
@@ -2768,8 +2790,8 @@ function renderCustomStaticStoryLayer(oc, W, H, videoAreaH, customText) {
     }
 
     var bgGrad = oc.createLinearGradient(0, infoAreaY, 0, H);
-    bgGrad.addColorStop(0, '#0a0a0a');
-    bgGrad.addColorStop(1, '#050505');
+    bgGrad.addColorStop(0, '#000000');
+    bgGrad.addColorStop(1, '#000000');
     oc.fillStyle = bgGrad;
     oc.fillRect(0, infoAreaY, W, infoAreaH);
 
@@ -2991,7 +3013,7 @@ async function generateCustomTrailerBannerVideo() {
         srcVideo.preload = 'auto';
         srcVideo.playsInline = true;
         srcVideo.muted = false;
-        srcVideo.style.cssText = 'position:fixed;left:-99999px;top:-99999px;width:1px;height:1px;opacity:0;pointer-events:none;';
+        srcVideo.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:0.01;pointer-events:none;z-index:-1;';
         document.body.appendChild(srcVideo);
 
         await new Promise(function(res, rej) {
@@ -3074,8 +3096,9 @@ async function generateCustomTrailerBannerVideo() {
             };
         });
 
+var wmCanvas = null, lastUiAt = 0;
         function drawFrame() {
-            oc.drawImage(staticCanvas, 0, 0);
+            var drew = false; // a camada estática já foi copiada 1x; o vídeo cobre toda a área dele
 
             if (!srcVideo.paused && !srcVideo.ended && srcVideo.readyState >= 2) {
                 var vR = srcVideo.videoWidth / srcVideo.videoHeight;
@@ -3100,22 +3123,33 @@ async function generateCustomTrailerBannerVideo() {
                     oc.rect(0, videoY, W, videoAreaH);
                     oc.clip();
                     oc.drawImage(srcVideo, ox, videoY + oy, dw, dh);
+                    drew = true;
                     oc.restore();
                 } catch(e) {
                     oc.restore();
                 }
             }
-
-            if (uploadedLogo) {
-                var logoR2 = uploadedLogo.width / uploadedLogo.height;
-                var logoH2 = 140;
-                var logoW2 = logoH2 * logoR2;
-                if (logoW2 > 320) { logoW2 = 320; logoH2 = logoW2 / logoR2; }
-                var lrR = (videoFormat === 'story' || videoFormat === 'status') ? storyLogoRect(W, videoY) : { x: W - logoW2 - 25, y: videoY + 10, w: logoW2, h: logoH2 };
-                redrawWatermarkOverVideo(oc, 0, videoY, W, videoAreaH, lrR.x, lrR.y, lrR.w, lrR.h);
+            // Marca d'água: montada UMA vez num canvas e colada com 1 drawImage por quadro
+            // (antes a grade rotacionada era redesenhada a cada quadro e travava a imagem).
+            if (drew && uploadedLogo && (globalSettings.watermarkMode || 'corner') !== 'none') {
+                if (!wmCanvas) {
+                    var logoR2 = uploadedLogo.width / uploadedLogo.height;
+                    var logoH2 = 140;
+                    var logoW2 = logoH2 * logoR2;
+                    if (logoW2 > 320) { logoW2 = 320; logoH2 = logoW2 / logoR2; }
+                    var lrR = (videoFormat === 'story' || videoFormat === 'status') ? storyLogoRect(W, videoY) : { x: W - logoW2 - 25, y: videoY + 10, w: logoW2, h: logoH2 };
+                    wmCanvas = document.createElement('canvas');
+                    wmCanvas.width = W; wmCanvas.height = videoAreaH;
+                    redrawWatermarkOverVideo(wmCanvas.getContext('2d'), 0, 0, W, videoAreaH, lrR.x, lrR.y - videoY, lrR.w, lrR.h);
+                }
+                oc.drawImage(wmCanvas, 0, videoY);
             }
 
-            if (srcVideo.duration > 0) {
+            var nowUi = Date.now();
+
+            if (srcVideo.duration > 0 && nowUi - lastUiAt > 250) {
+
+                lastUiAt = nowUi;
                 var topPct = nativeMp4 ? 95 : 50;
                 var basePct = 15;
                 var pct = Math.min(topPct, basePct + (srcVideo.currentTime / srcVideo.duration) * (topPct - basePct));

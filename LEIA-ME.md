@@ -3,7 +3,7 @@
 Gerador de **banners (imagem PNG)** e **vídeos (MP4)** de filmes e séries, prontos para WhatsApp, Instagram, Telegram e Status.
 Roda inteiramente no navegador (não precisa de servidor próprio) e busca as informações e capas na API do TMDB.
 
-> **Versão atual: 1.10.0** · Histórico completo no final deste arquivo.
+> **Versão atual: 1.10.2** · Histórico completo no final deste arquivo.
 
 > ### ⚠️ Sobre os endereços (links) — leia primeiro
 > Este projeto é um **código-fonte**: cada pessoa publica o **próprio** site e usa os **próprios** endereços.
@@ -179,7 +179,7 @@ As duas versões **saem do mesmo repositório**. Você atualiza **uma vez só**,
 
 **Finalidade:** criar rapidamente banners e vídeos de divulgação de filmes e séries, com as suas informações de contato, prontos para compartilhar.
 
-**Geradores:** **Filmes e Séries** (banner PNG) · **Trailers em Vídeo** (MP4 a partir de um vídeo seu) · **Vídeo com Texto Livre** (MP4 com um texto seu no lugar dos dados do filme).
+**Geradores:** **Filmes e Séries** (banner PNG) · **Trailers em Vídeo** (MP4 a partir de um vídeo seu) · **Vídeo com Texto Livre** (MP4 com um texto seu no lugar dos dados do filme). No texto livre, cada linha digitada com Enter aparece em uma linha própria no banner.
 
 | Gerador | Formatos |
 |---|---|
@@ -233,6 +233,9 @@ Veja a mensagem exibida abaixo do campo de pesquisa (ela informa se o problema �
 **Falha ao gerar banner ou vídeo**
 Recarregue a página e tente de novo. Use **Chrome/Edge** no computador ou o **Safari atualizado** no iPhone, fora do modo privado, com espaço livre no aparelho. Para vídeos muito longos ou pesados, use a qualidade *Média* ou *Baixa*. Se o problema só acontece em uma hospedagem, experimente a outra.
 
+**A imagem do vídeo trava, mas o áudio continua normal**
+Na versão 1.10.2 a gravação foi aliviada (marca d'água e fundo deixaram de ser redesenhados a cada quadro). Se ainda acontecer com algum MP4, o vídeo de origem provavelmente é pesado demais para o navegador decodificar em tempo real (4K, 60 fps, HEVC/H.265 ou taxa de quadros variável, comum em gravação de celular). Converta o vídeo antes para **1080p, H.264, 30 fps** e tente de novo. Feche outras abas e mantenha a aba do gerador aberta e visível durante a gravação.
+
 **A compressão não inicia ou não termina**
 Confirme se está no endereço do **Cloudflare Pages** (veja o rodapé). Se estiver e continuar "indisponível", veja o motivo em **Configurações → Compressão otimizada** (cabeçalhos do `_headers` não aplicados, pasta `vendor` não publicada ou navegador sem os recursos). Se iniciou mas demora, clique em **"Pular compressão e usar o vídeo direto"**.
 
@@ -253,6 +256,14 @@ Recarregue sem cache e confira se a nova versão aparece no rodapé.
 
 ## 9. Histórico de versões
 A cada atualização: altere o número e a data no rodapé do `index.html` (`appVersion` / `appUpdated`) e o `?v=` dos arquivos, **revise este LEIA-ME** (acessos, tutoriais, diferenças entre as versões, requisitos de hospedagem e esta lista) e registre aqui a versão com a lista dos **arquivos alterados** (os que não mudaram não entram na lista). O LEIA-ME deve sempre refletir o código publicado.
+
+### 1.10.2 — 12/12/2026
+Correção de vídeos que travavam a imagem (com áudio normal), fundo 100% preto e quebra de linha no texto livre.
+- **Vídeos travando:** a gravação deixou de copiar o banner inteiro e de redesenhar a marca d'água (a grade do modo "padrão repetido" era a parte mais pesada) a cada quadro; a marca d'água agora é montada uma vez e colada com uma única operação. O último quadro do vídeo permanece na tela se o vídeo pausar por um instante (antes a tela voltava ao banner sem vídeo). O texto e a barra de progresso são atualizados 4 vezes por segundo (antes, 30). O vídeo de origem deixou de ficar escondido fora da tela. Vale para **Trailers em Vídeo** e **Vídeo com Texto Livre**.
+- **Fundo 100% preto:** nos vídeos (Post, Story e Status, trailer e texto livre) a área de informações é preto puro (antes, degradê `#0a0a0a`→`#050505`). Na imagem, o fundo sem capa é preto e o degradê sobre a capa termina em preto total (antes, 95%).
+- **Texto livre:** as quebras de linha digitadas (Enter) são respeitadas; linha em branco vira espaço entre as linhas; linhas muito longas ainda quebram sozinhas e a fonte continua se ajustando.
+- Arquivos alterados: `banner-app.js`, `index.html`, `LEIA-ME.md`
+- Arquivos novos: nenhum
 
 ### 1.10.0 — 23/10/2026
 Hospedagem identificada automaticamente (GitHub Pages × Cloudflare Pages), avisos claros sobre a compressão e documentação reorganizada. Nenhum endereço fixo no código: cada comprador usa os próprios.
