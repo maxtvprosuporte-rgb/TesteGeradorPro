@@ -18,9 +18,22 @@
     'use strict';
 
     var MAX_FILE_BYTES = 350 * 1024 * 1024;
-    var OUT_FPS = 30;
-    var FRAME_US = Math.round(1e6 / OUT_FPS);
-    var MIN_GAP_US = Math.round(FRAME_US * 0.85);   // limita a 30 fps (vídeo de 60 fps descarta 1 a cada 2)
+    // Níveis H.264: [código hex, máx. macroblocos por quadro, máx. macroblocos por segundo]
+    var H264_LEVELS = [['29', 8192, 245760], ['2A', 8704, 522240], ['32', 22080, 589824], ['33', 36864, 983040], ['34', 36864, 2073600]];
+    // Perfil do aparelho para o modo "Automático": celular x computador + poder de processamento.
+    function deviceProfile() {
+        var nav = root.navigator || {};
+        var ua = nav.userAgent || '';
+        var mobile = /Android|iPhone|iPad|iPod|Mobile|Silk/i.test(ua) || (/Macintosh/i.test(ua) && (nav.maxTouchPoints || 0) > 1);
+        var cores = nav.hardwareConcurrency || 4;
+        var mem = nav.deviceMemory || 0;   // GB (só Chrome/Edge informam; 0 = desconhecido)
+        var cap;
+        if (mobile) cap = (cores >= 6 && (!mem || mem >= 4)) ? 60 : 30;
+        else cap = (cores >= 8 && (!mem || mem >= 8)) ? 120 : (cores >= 4 ? 60 : 30);
+        return { mobile: mobile, cores: cores, mem: mem, cap: cap };
+    }
+    function fpsBucket(srcFps) { return srcFps <= 32 ? 30 : (srcFps <= 65 ? 60 : 120); }
+    function bitrateFactor(fps) { return fps >= 120 ? 2.2 : (fps >= 60 ? 1.6 : 1); }
     var STALL_MS = 30000;
 
     function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
@@ -179,22 +192,43 @@
         var audioCfg = null;
         if (dm.aTrack && aSamples.length) audioCfg = aacConfig(dm.mp4, dm.aTrack);
 
-        // --- codificador H.264
+        // --- taxa de quadros: pedida x original x suportada pelo aparelho
+        var auto = (opts.fps === 'auto');
+        var device = deviceProfile();
+        var requestedFps = auto ? device.cap : ((opts.fps === 60 || opts.fps === 120) ? opts.fps : 30);
+        var vDurSec = (dm.vTrack.duration && dm.vTrack.timescale) ? dm.vTrack.duration / dm.vTrack.timescale : (dm.info.duration / dm.info.timescale);
+        var sourceFps = vDurSec > 0 ? vSamples.length / vDurSec : 30;
+        var bucket = fpsBucket(sourceFps);
+        var wantFps = Math.min(requestedFps, bucket);
+
+        // --- codificador H.264 (tenta o FPS desejado e, se o aparelho não suportar, desce 120 -> 60 -> 30)
         var mbs = Math.ceil(W / 16) * Math.ceil(H / 16);
-        var level = mbs <= 8704 ? '2A' : '32';
-        var cands = ['avc1.6400' + level, 'avc1.4D00' + level, 'avc1.4200' + level];
-        var encCfg = null;
-        for (var ci = 0; ci < cands.length && !encCfg; ci++) {
-            var c = { codec: cands[ci], width: W, height: H, bitrate: opts.bitrate || 8000000, framerate: OUT_FPS,
-                      latencyMode: 'quality', avc: { format: 'avc' } };
-            try { var sup = await root.VideoEncoder.isConfigSupported(c); if (sup && sup.supported) encCfg = c; } catch (e) { /* tenta o próximo */ }
+        var fpsTry = [120, 60, 30].filter(function (f) { return f <= wantFps; });
+        var encCfg = null, outFps = 30;
+        for (var fi = 0; fi < fpsTry.length && !encCfg; fi++) {
+            var f = fpsTry[fi];
+            var baseBr = (opts.bitrate || 8000000) * bitrateFactor(f);
+            for (var li = 0; li < H264_LEVELS.length && !encCfg; li++) {
+                var L = H264_LEVELS[li];
+                if (mbs > L[1] || mbs * f > L[2]) continue;
+                var profiles = ['6400', '4D00', '4200'];
+                for (var pi = 0; pi < profiles.length && !encCfg; pi++) {
+                    var c = { codec: 'avc1.' + profiles[pi] + L[0], width: W, height: H, bitrate: Math.round(baseBr), framerate: f,
+                              latencyMode: 'quality', avc: { format: 'avc' } };
+                    try { var sup = await root.VideoEncoder.isConfigSupported(c); if (sup && sup.supported) { encCfg = c; outFps = f; } } catch (e) { /* tenta o próximo */ }
+                }
+            }
         }
         if (!encCfg) throw new Error('Codificador H.264 indisponível neste aparelho');
+        var FRAME_US = Math.round(1e6 / outFps);
+        var MIN_GAP_US = Math.round(FRAME_US * 0.85);   // descarta quadros que passariam da taxa de saída
+        var limitedBy = null;
+        if (outFps < requestedFps) limitedBy = (outFps < wantFps) ? 'encoder' : 'source';
 
         var target = new root.Mp4Muxer.ArrayBufferTarget();
         var muxOpts = {
             target: target,
-            video: { codec: 'avc', width: W, height: H, frameRate: OUT_FPS },
+            video: { codec: 'avc', width: W, height: H, frameRate: outFps },
             fastStart: 'in-memory',
             firstTimestampBehavior: 'cross-track-offset'
         };
@@ -245,7 +279,7 @@
                     lastKept = ts;
                     compose(frame);
                     var vf = new root.VideoFrame(opts.outCanvas, { timestamp: ts, duration: FRAME_US });
-                    try { encoder.encode(vf, { keyFrame: (kept % 90) === 0 }); } finally { vf.close(); }
+                    try { encoder.encode(vf, { keyFrame: (kept % (outFps * 2)) === 0 }); } finally { vf.close(); }
                     kept++;
                     lastActivity = Date.now();
                     var now = Date.now();
@@ -321,7 +355,8 @@
             finished = true;
             if (opts.onProgress) opts.onProgress(1);
             var blob = new Blob([target.buffer], { type: 'video/mp4' });
-            return { blob: blob, ext: 'mp4', frames: kept, rotation: rot, audio: !!audioCfg, duration: durSec };
+            return { blob: blob, ext: 'mp4', frames: kept, rotation: rot, audio: !!audioCfg, duration: durSec,
+                     fps: outFps, requestedFps: requestedFps, auto: auto, device: device, sourceFps: Math.round(sourceFps * 10) / 10, limitedBy: limitedBy };
         } finally {
             try { if (decoder.state !== 'closed') decoder.close(); } catch (e) { /* ok */ }
             try { if (encoder.state !== 'closed') encoder.close(); } catch (e) { /* ok */ }
@@ -329,5 +364,5 @@
         }
     }
 
-    root.BGPFast = { supported: supported, load: load, render: render, _demux: demux, _aacConfig: aacConfig, _rotation: trackRotation, _usOf: usOf };
+    root.BGPFast = { supported: supported, load: load, render: render, _demux: demux, _aacConfig: aacConfig, _rotation: trackRotation, deviceProfile: deviceProfile, _usOf: usOf };
 })(typeof window !== 'undefined' ? window : globalThis);
