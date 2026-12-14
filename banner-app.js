@@ -1528,6 +1528,14 @@ async function loadVideoMode() {
                     '<option value="medium">M\u00E9dia (~5 Mbps, bom equil\u00EDbrio)</option>' +
                     '<option value="low">Baixa (~2.5 Mbps, m\u00E1xima economia)</option>' +
                 '</select>' +
+'<label class="text-xs uppercase tracking-widest text-zinc-500 font-semibold mt-2">Taxa de quadros (FPS)</label>' +
+'<select id="videoFps" class="bg-black border border-zinc-800 p-3 text-white text-sm w-full rounded focus:outline-none focus:border-purple-500 appearance-none cursor-pointer">' +
+    '<option value="auto" selected>Autom\u00E1tico (recomendado \u2014 ajusta ao aparelho e ao v\u00EDdeo)</option>' +
+    '<option value="30">30 FPS (padr\u00E3o \u2014 WhatsApp, Instagram, Telegram)</option>' +
+    '<option value="60">60 FPS (mais fluido)</option>' +
+    '<option value="120">120 FPS (m\u00E1xima fluidez)</option>' +
+'</select>' +
+'<p class="text-xs text-zinc-500">No Autom\u00E1tico o sistema detecta celular ou computador e usa a melhor taxa que o aparelho e o v\u00EDdeo original suportam. 60/120 FPS s\u00F3 ficam mais fluidos se o v\u00EDdeo original tiver essa taxa.</p>' +
             '</section>' +
             '<section class="flex flex-col gap-2">' +
                 '<label class="text-xs uppercase tracking-widest text-zinc-500 font-semibold">Plataforma <span id="videoPlatformAutoText" class="text-green-400 text-xs normal-case"></span></label>' +
@@ -1899,6 +1907,37 @@ function renderStaticBannerLayer(oc, W, H, videoAreaH) {
 // Posição da logo nos formatos Story e Status (vídeo): CENTRALIZADA ACIMA do vídeo
 // (na faixa preta acima dele, sem cobrir o vídeo). Escala proporcional à largura
 // (Story = 1080), para Story e Status ficarem idênticos.
+// Bitrate-base (para 30 FPS) do modo rápido; o módulo multiplica conforme o FPS final (60 = x1,6; 120 = x2,2).
+function wcBaseBitrate(quality) {
+    if (quality === 'social') return 9000000;
+    if (quality === 'high') return 10000000;
+    if (quality === 'low') return 2500000;
+    return 6000000;
+}
+
+// Linha informativa sobre a taxa de quadros usada (e por que ficou menor que a pedida, se for o caso).
+function buildFpsInfoHtml(wc, requestedFps) {
+    if (!wc) {
+        return (typeof requestedFps === 'number' && requestedFps > 30)
+            ? '<div class="text-center text-yellow-400 text-xs mt-2">\u26A0 Este navegador usou o modo compat\u00EDvel (grava\u00E7\u00E3o ao vivo), limitado a 30 FPS. Para ' + requestedFps + ' FPS use o Chrome/Edge atualizado ou o Safari 16.4+.</div>'
+            : '';
+    }
+    var h;
+    if (wc.auto) {
+        var d = wc.device || {};
+        h = '<div class="text-center text-zinc-400 text-xs mt-1">Taxa de quadros: ' + wc.fps + ' FPS \u2014 autom\u00E1tico (' + (d.mobile ? 'celular' : 'computador') + ', ' + (d.cores || '?') + ' n\u00FAcleos; v\u00EDdeo original ~' + Math.round(wc.sourceFps) + ' FPS)</div>';
+        if (wc.limitedBy === 'encoder') h += '<div class="text-center text-yellow-400 text-xs mt-1">\u26A0 Este aparelho n\u00E3o codifica ' + wc.requestedFps + ' FPS nesta resolu\u00E7\u00E3o; foi usado ' + wc.fps + ' FPS.</div>';
+        return h;
+    }
+    h = '<div class="text-center text-zinc-400 text-xs mt-1">Taxa de quadros: ' + wc.fps + ' FPS (v\u00EDdeo original: ~' + Math.round(wc.sourceFps) + ' FPS)</div>';
+    if (wc.limitedBy === 'source') {
+        h += '<div class="text-center text-yellow-400 text-xs mt-1">\u26A0 O v\u00EDdeo original tem ~' + Math.round(wc.sourceFps) + ' FPS, por isso o resultado ficou em ' + wc.fps + ' FPS. Para ' + wc.requestedFps + ' FPS de verdade, grave o v\u00EDdeo original nessa taxa.</div>';
+    } else if (wc.limitedBy === 'encoder') {
+        h += '<div class="text-center text-yellow-400 text-xs mt-1">\u26A0 Este aparelho n\u00E3o codifica ' + wc.requestedFps + ' FPS nesta resolu\u00E7\u00E3o; foi usado ' + wc.fps + ' FPS.</div>';
+    }
+    return h;
+}
+
 // Marca d'água pré-montada (W x videoAreaH) para o modo rápido; null se não houver logo/modo "none".
 function buildFastWatermark(W, videoAreaH, videoY, videoFormat) {
     if (!uploadedLogo || (globalSettings.watermarkMode || 'corner') === 'none') return null;
@@ -2157,6 +2196,8 @@ async function generateTrailerBannerVideo() {
     progressFill.style.width = '5%';
 
     var quality = (document.getElementById('videoQuality') || {}).value || 'high';
+    var targetFps = (document.getElementById('videoFps') || {}).value;
+    if (targetFps !== 'auto') { targetFps = parseInt(targetFps, 10); if (targetFps !== 60 && targetFps !== 120 && targetFps !== 30) targetFps = 'auto'; }
 
     // Detecta suporte a MP4 nativo
     var nativeMp4Type = detectNativeMp4Support();
@@ -2248,7 +2289,8 @@ async function generateTrailerBannerVideo() {
                     file: uploadedVideoFile, W: W, H: H, videoAreaH: videoAreaH, videoY: wcVideoY,
                     oc: oc, outCanvas: outCanvas, staticCanvas: staticCanvas,
                     watermark: buildFastWatermark(W, videoAreaH, wcVideoY, videoFormat),
-                    bitrate: recVideoBitrate,
+                    bitrate: wcBaseBitrate(quality),
+                    fps: targetFps,
                     onStage: function(txt) { progressLabel.textContent = txt; },
                     onProgress: function(p) {
                         updateStages(progressBox, 2);
@@ -2492,7 +2534,7 @@ var wmCanvas = null, lastUiAt = 0, totalDraws = 0, slowDraws = 0;
         var nativeOut = false;
         var compressFailMsg = '';
 
-        var needSocialPass = (quality === 'social' && ffmpegSupported());
+        var needSocialPass = (quality === 'social' && ffmpegSupported() && !wcResult); // modo rápido já sai otimizado: sem a etapa pesada do FFmpeg
         if (nativeMp4 && rawResult.ext === 'mp4' && !needSocialPass) {
             nativeOut = true;
             progressFill.style.width = '100%';
@@ -2589,9 +2631,9 @@ var wmCanvas = null, lastUiAt = 0, totalDraws = 0, slowDraws = 0;
         if (nativeOut) {
             statusHtml2 = '<div class="flex items-center justify-center gap-2 mb-2">' +
                 '<span class="text-green-400 text-sm font-semibold">\u26A1 MP4 nativo (H.264 + AAC) — sem recompressão</span></div>' +
-                (compressFailMsg ? '<div class="text-center text-yellow-400 text-xs mb-2">\u26A0 ' + compressFailMsg + '</div>' : quality === 'social' ? hostingResultNoticeHtml() : '') +
+                (compressFailMsg ? '<div class="text-center text-yellow-400 text-xs mb-2">\u26A0 ' + compressFailMsg + '</div>' : (quality === 'social' && !wcResult) ? hostingResultNoticeHtml() : '') +
                 '<div class="text-center text-zinc-300 text-xs">' +
-                '<span class="font-bold">' + finalSizeMB + ' MB</span> · Qualidade: ' + quality.toUpperCase() + ' · ' + resLabel + '</div>';
+                '<span class="font-bold">' + finalSizeMB + ' MB</span> · Qualidade: ' + quality.toUpperCase() + ' · ' + resLabel + (wcResult ? ' · ' + wcResult.fps + ' FPS' : '') + '</div>' + buildFpsInfoHtml(wcResult, targetFps);
         } else if (compressed) {
             statusHtml2 = '<div class="flex items-center justify-center gap-2 mb-2">' +
                 '<span class="text-green-400 text-sm font-semibold">\u2728 Convertido para MP4 (H.264 High Profile + AAC)</span></div>' +
@@ -2938,6 +2980,14 @@ async function loadCustomVideoMode() {
                 '<option value="medium">M\u00E9dia (~5 Mbps, bom equil\u00EDbrio)</option>' +
                 '<option value="low">Baixa (~2.5 Mbps, m\u00E1xima economia)</option>' +
             '</select>' +
+'<label class="text-xs uppercase tracking-widest text-zinc-500 font-semibold mt-2">Taxa de quadros (FPS)</label>' +
+'<select id="cvFps" class="bg-black border border-zinc-800 p-3 text-white text-sm w-full rounded focus:outline-none focus:border-blue-500 appearance-none cursor-pointer">' +
+    '<option value="auto" selected>Autom\u00E1tico (recomendado \u2014 ajusta ao aparelho e ao v\u00EDdeo)</option>' +
+    '<option value="30">30 FPS (padr\u00E3o \u2014 WhatsApp, Instagram, Telegram)</option>' +
+    '<option value="60">60 FPS (mais fluido)</option>' +
+    '<option value="120">120 FPS (m\u00E1xima fluidez)</option>' +
+'</select>' +
+'<p class="text-xs text-zinc-500">No Autom\u00E1tico o sistema detecta celular ou computador e usa a melhor taxa que o aparelho e o v\u00EDdeo original suportam. 60/120 FPS s\u00F3 ficam mais fluidos se o v\u00EDdeo original tiver essa taxa.</p>' +
         '</section>' +
         '<button id="cvGenerateBtn" class="w-full bg-blue-500 text-white font-bold uppercase tracking-widest py-4 hover:bg-blue-400 transition-all flex items-center justify-center gap-3 rounded-lg cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed mt-5" disabled data-testid="cv-generate-btn">GERAR BANNER MP4 (1080x1080)</button>' +
         '<div id="cvProgressBox" class="hidden text-center mt-3"><p class="text-xs text-zinc-400 mb-2" id="cvProgressLabel">Gerando v\u00EDdeo...</p><div class="w-full bg-zinc-800 rounded-full h-2 overflow-hidden"><div id="cvProgressFill" class="h-full bg-blue-500 transition-all" style="width:0%"></div></div></div>';
@@ -3007,6 +3057,8 @@ async function generateCustomTrailerBannerVideo() {
     progressFill.style.width = '5%';
 
     var quality = (document.getElementById('cvQuality') || {}).value || 'high';
+    var targetFps = (document.getElementById('cvFps') || {}).value;
+    if (targetFps !== 'auto') { targetFps = parseInt(targetFps, 10); if (targetFps !== 60 && targetFps !== 120 && targetFps !== 30) targetFps = 'auto'; }
 
     var nativeMp4Type = detectNativeMp4Support();
     var nativeMp4 = !!nativeMp4Type;
@@ -3092,7 +3144,8 @@ async function generateCustomTrailerBannerVideo() {
                     file: uploadedVideoFile, W: W, H: H, videoAreaH: videoAreaH, videoY: wcVideoY,
                     oc: oc, outCanvas: outCanvas, staticCanvas: staticCanvas,
                     watermark: buildFastWatermark(W, videoAreaH, wcVideoY, videoFormat),
-                    bitrate: recVideoBitrate,
+                    bitrate: wcBaseBitrate(quality),
+                    fps: targetFps,
                     onStage: function(txt) { progressLabel.textContent = txt; },
                     onProgress: function(p) {
                         updateStages(progressBox, 2);
@@ -3319,7 +3372,7 @@ var wmCanvas = null, lastUiAt = 0, totalDraws = 0, slowDraws = 0;
         var nativeOut = false;
         var compressFailMsg = '';
 
-        var needSocialPass = (quality === 'social' && ffmpegSupported());
+        var needSocialPass = (quality === 'social' && ffmpegSupported() && !wcResult); // modo rápido já sai otimizado: sem a etapa pesada do FFmpeg
         if (nativeMp4 && rawResult.ext === 'mp4' && !needSocialPass) {
             nativeOut = true;
             progressFill.style.width = '100%';
@@ -3408,9 +3461,9 @@ var wmCanvas = null, lastUiAt = 0, totalDraws = 0, slowDraws = 0;
         if (nativeOut) {
             statusHtml2 = '<div class="flex items-center justify-center gap-2 mb-2">' +
                 '<span class="text-green-400 text-sm font-semibold">\u26A1 MP4 nativo (H.264 + AAC) — sem recompressão</span></div>' +
-                (compressFailMsg ? '<div class="text-center text-yellow-400 text-xs mb-2">\u26A0 ' + compressFailMsg + '</div>' : quality === 'social' ? hostingResultNoticeHtml() : '') +
+                (compressFailMsg ? '<div class="text-center text-yellow-400 text-xs mb-2">\u26A0 ' + compressFailMsg + '</div>' : (quality === 'social' && !wcResult) ? hostingResultNoticeHtml() : '') +
                 '<div class="text-center text-zinc-300 text-xs">' +
-                '<span class="font-bold">' + finalSizeMB + ' MB</span> · Qualidade: ' + quality.toUpperCase() + ' · ' + resLabel + '</div>';
+                '<span class="font-bold">' + finalSizeMB + ' MB</span> · Qualidade: ' + quality.toUpperCase() + ' · ' + resLabel + (wcResult ? ' · ' + wcResult.fps + ' FPS' : '') + '</div>' + buildFpsInfoHtml(wcResult, targetFps);
         } else if (compressed) {
             statusHtml2 = '<div class="flex items-center justify-center gap-2 mb-2">' +
                 '<span class="text-green-400 text-sm font-semibold">\u2728 Convertido para MP4 (H.264 High Profile + AAC)</span></div>' +

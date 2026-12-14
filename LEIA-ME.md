@@ -3,7 +3,7 @@
 Gerador de **banners (imagem PNG)** e **vídeos (MP4)** de filmes e séries, prontos para WhatsApp, Instagram, Telegram e Status.
 Roda inteiramente no navegador (não precisa de servidor próprio) e busca as informações e capas na API do TMDB.
 
-> **Versão atual: 1.11.0** · Histórico completo no final deste arquivo.
+> **Versão atual: 1.13.0** · Histórico completo no final deste arquivo.
 
 > ### ⚠️ Sobre os endereços (links) — leia primeiro
 > Este projeto é um **código-fonte**: cada pessoa publica o **próprio** site e usa os **próprios** endereços.
@@ -256,6 +256,23 @@ Recarregue sem cache e confira se a nova versão aparece no rodapé.
 
 ## 9. Histórico de versões
 A cada atualização: altere o número e a data no rodapé do `index.html` (`appVersion` / `appUpdated`) e o `?v=` dos arquivos, **revise este LEIA-ME** (acessos, tutoriais, diferenças entre as versões, requisitos de hospedagem e esta lista) e registre aqui a versão com a lista dos **arquivos alterados** (os que não mudaram não entram na lista). O LEIA-ME deve sempre refletir o código publicado.
+
+### 1.13.0 — 12/12/2026
+**Taxa de quadros "Automático" (novo padrão).** O seletor de FPS ganhou a opção **Automático (recomendado)**, que escolhe a melhor taxa para cada aparelho e cada vídeo:
+- **Detecção do aparelho:** celular ou computador (pelo navegador), número de núcleos e memória (quando o navegador informa). Limite automático: **celular** com 6+ núcleos (e 4 GB+ quando informado) → até 60 FPS, senão 30; **computador** com 8+ núcleos (e 8 GB quando informado) → até 120 FPS, com 4+ núcleos → até 60, senão 30.
+- **Segue o vídeo original:** a taxa final é a menor entre o limite do aparelho e o FPS do MP4 (arredondado para 30, 60 ou 120). Se o aparelho não codificar essa taxa na resolução escolhida, o sistema desce sozinho (120 → 60 → 30).
+- O resultado mostra o FPS usado e o motivo (ex.: "automático (celular, 8 núcleos; vídeo original ~60 FPS)"). As opções fixas 30, 60 e 120 continuam disponíveis.
+- Observação: o Safari não informa a memória e pode informar poucos núcleos; nesse caso o automático é conservador. Se quiser mais, escolha 60 FPS manualmente.
+- Arquivos alterados: `banner-app.js`, `vendor/bgp-fast.js`, `index.html`, `LEIA-ME.md`
+
+### 1.12.0 — 12/12/2026
+**Taxa de quadros 30, 60 e 120 FPS e fim da compressão pesada no celular.**
+- **Novo seletor "Taxa de quadros (FPS)"** nos geradores *Trailers em Vídeo* e *Vídeo com Texto Livre* (30, 60 ou 120 FPS; padrão 30). Vale para o modo rápido (WebCodecs).
+- **Como funciona:** o vídeo sai na taxa escolhida **ou na do vídeo original, a menor das duas** (o sistema não duplica quadros, porque isso só aumentaria o arquivo sem ficar mais fluido). Se o aparelho não conseguir codificar 120 FPS nessa resolução, o sistema desce sozinho para 60 e depois 30 e avisa no resultado. O nível do H.264 e o bitrate são calculados conforme resolução e FPS (60 FPS usa ~1,6x o bitrate de 30; 120 FPS, ~2,2x).
+- **Sem recompressão no modo rápido:** o MP4 já sai em H.264 High + AAC, com `faststart`, então a etapa do FFmpeg (que travava o celular e fixava 30 FPS) não roda mais nesse modo. Os bitrates-base por qualidade são: Redes Sociais 9 Mbps, Alta 10 Mbps, Média 6 Mbps, Baixa 2,5 Mbps (a 30 FPS).
+- **Modo compatível (reserva):** a gravação ao vivo continua limitada a 30 FPS; se você pediu 60/120, o resultado mostra um aviso.
+- O resultado mostra os FPS finais e os do vídeo original.
+- Arquivos alterados: `banner-app.js`, `vendor/bgp-fast.js`, `index.html`, `LEIA-ME.md`
 
 ### 1.11.0 — 12/12/2026
 **Novo modo rápido de vídeo (corrige o travamento no celular).** A gravação "ao vivo" do canvas não acompanhava o celular (a imagem travava quadro a quadro com o áudio normal). Agora, quando o navegador suporta WebCodecs (Chrome/Edge/Android e Safari 16.4+), o vídeo é montado quadro a quadro, **sem depender da velocidade de reprodução**:
